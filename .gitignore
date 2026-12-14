@@ -1,5 +1,6 @@
 # Build output
 *.exe
+/collimation
 
 # Local data: database and captured frames (hundreds of MB)
 *.db
