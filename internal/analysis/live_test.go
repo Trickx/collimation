@@ -7,8 +7,10 @@ import (
 )
 
 func TestComaPerShift(t *testing.T) {
-	// 5 Oct 2026 screw turns: star shift / coma change was 494 to 543.
-	if r := 1 / ComaPerShift(DefaultConfig()); r < 490 || r > 545 {
+	// 5 Oct 2026 screw turns on the AT12IN (305 mm f/4, 1156 mm, Wynne):
+	// star shift / coma change was 494 to 543. The default config is now the
+	// N160, so the test pins the scope the measurement was made on.
+	if r := 1 / ComaPerShift(at12Config()); r < 490 || r > 545 {
 		t.Errorf("star shift per px of coma %.0f, want about 511", r)
 	}
 }
