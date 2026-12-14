@@ -23,33 +23,91 @@ type Config struct {
 	ApertureMM    float64 // clear aperture (mm)
 	FocalMM       float64 // system focal length (mm); 0 = FOCALLEN from the header
 	PrimaryFRatio float64 // primary f-ratio used for coma → decentre
-	StepUM        float64 // focuser travel per step (µm), first guess only
-	FocusPos      int     // best-focus position; 0 = work it out
-	Sat           float64 // saturation level (ADU)
-	MaxStars      int     // per frame
-	Regions       int     // region grid is Regions × Regions
+	// CorrectorFactor is the corrector's focal-length factor (system/primary
+	// focal length); 0 = 0.95.
+	CorrectorFactor float64
+	StepUM          float64 // focuser travel per step (µm), first guess only
+	FocusPos        int     // best-focus position; 0 = work it out
+	Sat             float64 // saturation level (ADU)
+	MaxStars        int     // per frame
+	Regions         int     // region grid is Regions × Regions
 
 	// Tube geometry for the mirror-balance analysis (assumed, not measured).
 	SecondaryHeightMM  float64 // primary face to secondary centre, u
 	SecondaryToFocusMM float64 // secondary centre to focus, d
+	SecondaryMinorMM   float64 // secondary minor axis (mm)
+
+	SensorW, SensorH int     // sensor size (px)
+	WavelengthNM     float64 // for the critical focus zone
 }
 
-// DefaultConfig is the AT12IN (305 mm f/4 primary, Wynne corrector) with an
-// ASI2600MM (3.76 µm pixels).
+// DefaultConfig is the Askar N160 (160/576 mm f/3.6 parabolic primary,
+// 0.95× triplet corrector, 544 mm f/3.4 system) with a ToupTek ATR2600C
+// (3.76 µm pixels) and a PrimaLuceLab DMFC focuser.
+// Original (exploded): AT12IN 305 mm f/4, Wynne, ASI2600MM, 3.36 µm/step,
+// u = 925 mm, d = 275 mm, corrector factor 0.95.
 func DefaultConfig() Config {
 	return Config{
-		PixelUM:       3.76,
-		ApertureMM:    305,
-		FocalMM:       0,
-		PrimaryFRatio: 4.0,
-		StepUM:        3.36,
-		Sat:           60000,
-		MaxStars:      400,
-		Regions:       3,
+		PixelUM:         3.76,
+		ApertureMM:      160,
+		FocalMM:         544,
+		PrimaryFRatio:   3.6,
+		CorrectorFactor: 544.0 / 576.0, // 0.944
+		StepUM:          1.0,           // FOCUSSZ from the N.I.N.A. header, first guess only
+		Sat:             60000,
+		MaxStars:        400,
+		Regions:         3,
 
-		SecondaryHeightMM:  925,
-		SecondaryToFocusMM: 275,
+		// N160 tube geometry, estimated (not measured): 61 mm secondary at
+		// f/3.6 gives d ≈ 185 mm, u = 576 − 185 mm.
+		SecondaryHeightMM:  391,
+		SecondaryToFocusMM: 185,
+		SecondaryMinorMM:   61,
+
+		SensorW:      6248,
+		SensorH:      4176,
+		WavelengthNM: 550,
 	}
+}
+
+// SystemFocalMM is the system focal length: FocalMM, or the primary's focal
+// length times the corrector factor if it is not set.
+func (c Config) SystemFocalMM() float64 {
+	if c.FocalMM > 0 {
+		return c.FocalMM
+	}
+	k := c.CorrectorFactor
+	if k == 0 {
+		k = 0.95
+	}
+	return c.PrimaryFRatio * c.ApertureMM * k
+}
+
+// HalfSensorMM is half the sensor's width and height (mm).
+func (c Config) HalfSensorMM() (w, h float64) {
+	return float64(c.SensorW) * c.PixelUM / 2000, float64(c.SensorH) * c.PixelUM / 2000
+}
+
+// HalfDiagMM is half the sensor diagonal (mm).
+func (c Config) HalfDiagMM() float64 {
+	w, h := c.HalfSensorMM()
+	return math.Hypot(w, h)
+}
+
+// CornerTolUM is half the critical focus zone 4.88·λ·N² (µm) at the system
+// focal ratio: how far a corner may sit from best focus.
+func (c Config) CornerTolUM() float64 {
+	n := c.SystemFocalMM() / c.ApertureMM
+	return 4.88 * c.WavelengthNM * 1e-3 * n * n / 2
+}
+
+// DesignOffsetMM is the secondary's design offset, minor axis / (4·N) with N
+// the primary's focal ratio.
+func (c Config) DesignOffsetMM() float64 {
+	if c.PrimaryFRatio == 0 {
+		return 0
+	}
+	return c.SecondaryMinorMM / (4 * c.PrimaryFRatio)
 }
 
 // FRatio returns the system focal ratio, using the header focal length if the
@@ -57,7 +115,7 @@ func DefaultConfig() Config {
 func (c Config) FRatio(h fits.Header) float64 {
 	f := c.FocalMM
 	if f == 0 {
-		f = h.Float("FOCALLEN", 1156)
+		f = h.Float("FOCALLEN", c.SystemFocalMM())
 	}
 	return f / c.ApertureMM
 }
